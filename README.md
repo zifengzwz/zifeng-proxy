@@ -1,22 +1,46 @@
 # 子峰代理 · 个人版
 
-单管理员用户名和密码，每台设备独立订阅。Node.js 24 LTS，使用内置 HTTPS、TLS、SQLite，无需 npm。
+Linux C++20 版，单管理员、每台设备独立订阅。代理使用 Standalone Asio + OpenSSL，HTTPS 面板使用 cpp-httplib + OpenSSL；SQLite3 持久化，nlohmann/json 处理 API 和日志。无需 Node.js 或 Boost。浏览器仍运行原生 JavaScript。
+
+## 预编译包（Ubuntu 24.04 x86_64）
+
+仅在系统版本及架构匹配时使用。将压缩包解压到新目录，不要覆盖正在运行的服务。安装动态库：`sudo apt install libcpp-httplib0.14t64 libsqlite3-0 libssl3t64 libstdc++6`。根据下文配置或迁移，进入包含 `public/` 的项目根目录，执行 `./build/zifeng-proxy --check` 后再启动。其他发行版及 ARM 服务器建议在目标机编译。
+
+## 编译（Ubuntu 24.04）
+
+在项目根目录执行：
+
+```bash
+sudo apt update
+sudo apt install -y build-essential cmake pkg-config libasio-dev libssl-dev libsqlite3-dev \
+  libcpp-httplib-dev nlohmann-json3-dev python3 openssl
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+cmake --build build -j2
+ctest --test-dir build --output-on-failure
+```
+
+内存较小时使用 `-j1`。仅部署 `build/zifeng-proxy` 和 `public/`，运行时还需系统动态库（用 `ldd build/zifeng-proxy` 查看）、配置和证书。测试程序 `zifeng-test-server` **不能部署**，它使用隔离回环测试策略。只构建生产程序可省略 `-DBUILD_TESTING=ON`。可用 `bash package-linux.sh` 打包，不包含私钥、真实配置、数据库或日志。调试构建可设置 `-DENABLE_SANITIZERS=ON` 启用 ASan 和 UBSan。
+
+## 从 Node.js 独立设备版迁移
+
+1. 在单独目录构建和测试，不要同时运行两个版本读写同一数据库。备份旧程序及 systemd 单元，停服后备份整个 `data/`（含 WAL）、`.env`、证书和日志。
+2. 保留原有 `data/panel.db`、`public/`、`.env` 和证书相对位置。原有独立设备链接、凭据和历史流量可沿用。配置为每行一个值，含 `#` 请用引号包裹，不展开 shell 变量，不支持跨行值。新增项可省略：`WORKER_THREADS=0` 自动选 2–16 个网络线程；`MAX_CONNECTIONS=4096`，`MAX_DEVICE_CONNECTIONS=256`，`TRAFFIC_FLUSH_INTERVAL=2` 秒。
+3. 在运行目录执行 `./build/zifeng-proxy --check`，再运行下方安装脚本替换旧的 Node 服务单元。登录核查设备、订阅和流量，确认无误后再删除备份。需要回滚时，先停服，恢复旧程序、数据库备份和原 systemd 单元，执行 `sudo systemctl daemon-reload` 后启动。回滚备份会丢失升级后新增的记录。
 
 ## 部署
 
 1. 将 DOMAIN 的 A 记录指向服务器公网 IPv4，使用纯 DNS 解析，不要开启 HTTP CDN 代理。若配置 AAAA，确保 IPv6 也可达。防火墙放行 WEB_PORT（示例 8388，HTTPS 面板与订阅）和 PROXY_PORT（示例 8389，Trojan TLS 代理）两个不同 TCP 端口。普通用户建议使用 1024–65535。两者使用同一张证书，不要把代理端口送到 HTTP 反向代理。
 2. 将模板中的 `example.com` 替换为自己的域名。在项目目录下创建 `certs`，放入覆盖该域名的可信 PEM 证书链 `fullchain.pem` 和无口令的 PEM 私钥 `privkey.pem`，也可以在配置中指定绝对路径。Windows 路径可用正斜杠。证书续期后重启服务。
 3. 新装用 `cp -n .env.example .env`，执行 `chmod 600 .env`。按模板填写全部字段。`ADMIN_PATH` 不带斜杠，建议用 `openssl rand -hex 16` 生成；`ADMIN_USERNAME` 为 1–64 字符，`ADMIN_PASSWORD` 为 12–128 字符，建议随机 20 位以上。账号密码每次启动从 `.env` 读取，不再使用数据库登录或网页改密。配置含明文密码，只允许服务账户读取。
-4. 在项目根目录运行 `node server.js`，或按下文安装系统服务，二者不要同时运行。访问 `https://域名:网页端口/ADMIN_PATH的值`，例如 `https://example.com:8388/你的随机串`。根路径、旧 API 和错误入口返回 404，不跳转。隐藏入口不能隐藏端口或替代认证。不要记录完整请求路径。
+4. 在项目根目录运行 `./build/zifeng-proxy`，或按下文安装系统服务，二者不要同时运行。访问 `https://域名:网页端口/ADMIN_PATH的值`，例如 `https://example.com:8388/你的随机串`。根路径、旧 API 和错误入口返回 404，不跳转。隐藏入口不能隐藏端口或替代认证。不要记录完整请求路径。
 5. 登录后点「添加设备」，为手机、电脑分别命名，逐台复制对应订阅地址。Clash 在「订阅」添加 URL 并启用配置；Shadowrocket 在「添加节点」选择 Subscribe，粘贴 URL、更新并选中 Zifeng 节点。订阅仍使用 `/sub/设备令牌`，不会暴露管理入口。管理和订阅域名请保持直连。
 
 ## Linux 开机自启（systemd）
 
-先停止手动运行的旧进程。以项目所属普通用户执行，脚本只在安装服务时调用 sudo，自动写入当前用户名、工作目录、Node 绝对路径（支持 NVM）。安装前可检查 `zifeng-proxy.service` 和脚本内容。
+先停止旧进程。以项目所属普通用户执行，脚本只在安装服务时调用 sudo，自动写入当前用户名、工作目录和可执行文件的绝对路径。安装前可检查 `zifeng-proxy.service` 和脚本内容。
 
 ```bash
 cd ~/zifeng-proxy
-node -v                    # 需要 v24，NVM 用户可先 nvm use 24
 bash install-service.sh    # 校验配置及证书、启用开机启动并启动服务
 sudo systemctl is-enabled zifeng-proxy
 sudo systemctl status zifeng-proxy
@@ -24,7 +48,7 @@ sudo journalctl -u zifeng-proxy -n 50 --no-pager
 sudo systemctl restart zifeng-proxy   # 修改 .env 或续期证书后执行
 ```
 
-关闭并取消自启：`sudo systemctl disable --now zifeng-proxy`。迁移目录或更换 NVM 的 Node 版本后重新运行安装脚本。
+关闭并取消自启：`sudo systemctl disable --now zifeng-proxy`。迁移目录后重新运行安装脚本。
 
 从独立设备版升级：停服，备份 `.env`、`data` 和证书，保留原配置中的证书及代理端口，按新模板补齐所有字段。旧数据库密码不再生效。只改管理入口或账号不影响设备订阅；更改域名或网页端口需更新客户端订阅 URL，仅改代理端口需刷新订阅。
 
@@ -79,4 +103,4 @@ LOG_LEVEL=info
 
 ## 验证
 
-运行 `node test.js`（Windows PowerShell 5.1 或 Linux/macOS 的 OpenSSL）。测试生成临时自签名证书，仅在回环地址检查登录、两种订阅、TCP 回显、同 IP 设备隔离、独立禁用、凭据重置和旧数据迁移，不需要正式证书。上线后还需在真实客户端测试订阅刷新、网页访问和断开连接。
+按编译章节执行 CTest。测试使用临时目录、自签名证书及本地回环 TCP/UDP 回显服务，不访问真实客户端。上线后仍需测试实际订阅刷新、网页访问和断开连接。

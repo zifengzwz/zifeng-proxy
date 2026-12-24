@@ -3,6 +3,9 @@
 !.env.example
 .vscode/
 node_modules/
+build*/
+__pycache__/
+*.tar.gz
 *.db*
 *.zip
 certs/
