@@ -1,0 +1,15 @@
+.env
+.env.*
+!.env.example
+.vscode/
+node_modules/
+*.db*
+*.zip
+certs/
+data/
+logs/
+*.log
+.test-*/
+*.pem
+*.key
+*.pfx
