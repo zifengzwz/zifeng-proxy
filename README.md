@@ -2,11 +2,16 @@
 
 Linux C++20 版，单管理员、每台设备独立订阅。代理使用 Standalone Asio + OpenSSL，HTTPS 面板使用 cpp-httplib + OpenSSL；SQLite3 持久化，nlohmann/json 处理 API 和日志。无需 Node.js 或 Boost。浏览器仍运行原生 JavaScript。
 
-## 预编译包（Ubuntu 24.04 x86_64）
+## 预编译包（Debian 13 / Ubuntu 24.04，x86_64）
 
-仅在系统版本及架构匹配时使用。将压缩包解压到新目录，不要覆盖正在运行的服务。安装动态库：`sudo apt install libcpp-httplib0.14t64 libsqlite3-0 libssl3t64 libstdc++6`。根据下文配置或迁移，进入包含 `public/` 的项目根目录，执行 `./build/zifeng-proxy --check` 后再启动。其他发行版及 ARM 服务器建议在目标机编译。
+仅使用与系统版本及架构匹配的包。将压缩包解压到新目录，不要覆盖正在运行的服务。安装对应的动态库：
 
-## 编译（Ubuntu 24.04）
+- Debian 13：`sudo apt install libcpp-httplib0.18 libsqlite3-0 libssl3t64 libstdc++6`
+- Ubuntu 24.04：`sudo apt install libcpp-httplib0.14t64 libsqlite3-0 libssl3t64 libstdc++6`
+
+根据下文配置或迁移，进入包含 `public/` 的项目根目录，执行 `./build/zifeng-proxy --check` 后再启动。其他发行版及 ARM 服务器建议在目标机编译。
+
+## 编译（Debian 13 / Ubuntu 24.04）
 
 在项目根目录执行：
 
@@ -56,11 +61,17 @@ sudo systemctl restart zifeng-proxy   # 修改 .env 或续期证书后执行
 
 停服并备份 `data` 后启动新版。首次启动自动迁移，**旧共享订阅和已下载的代理配置均失效**，请逐台新建设备并重新导入。旧流量无法按物理设备拆分，会汇总到默认禁用的「旧版共享流量」记录中，原 IP 明细留在数据库 `legacy_ips` 表。旧 IP 禁用规则不再适用。
 
+## 服务器状态
+
+登录后在「设备管理」查看服务器及代理进程的运行时间、CPU、内存，以及已认证的 TCP 连接和 UDP 隧道数。页脚由后端返回版本、运行时、系统架构和构建类型。前台概览每 5 秒刷新，日志每 15 秒刷新；切到后台或打开弹窗时暂停刷新。
+
+CPU 每 2 秒取一次差值，进程占比按整机逻辑 CPU 总容量归一化。服务器已用内存为 `MemTotal - MemAvailable`，进程内存为 RSS。启动后首次采样前或无法读取时不显示虚假的零值。容器或 WSL 中的服务器指标反映 Linux 内核可见的环境，不代表容器配额或 Windows 宿主机。
+
 ## 控制与统计
 
 - **按凭据而非硬件识别**。同一 Wi-Fi 下可区分不同凭据，切换网络不影响归属。复制同一订阅或节点给多台设备会合并统计。IP 为最近认证的来源；客户端由最近订阅请求的 User-Agent 推测，不代表硬件型号。
 - 禁用仅断开该设备连接，拒绝该设备新连接和订阅下载；恢复后旧配置仍可用。泄露时请重置该设备订阅，同时更换 URL 和代理凭据，仅该设备需重新导入。重命名不影响连接，修改管理密码不会重置订阅。
-- 流量是累计 TCP 和 UDP 载荷字节，不含 TLS 和协议开销。页面约每 15 秒刷新，流量约每 2 秒落盘。会话在 12 小时或服务重启后失效。停服后备份整个 `data` 目录，其中含订阅明文凭据和 IP 记录，请勿公开。
+- 流量是累计 TCP 和 UDP 载荷字节，不含 TLS 和协议开销。流量默认约每 2 秒落盘。会话在 12 小时或服务重启后失效。停服后备份整个 `data` 目录，其中含订阅明文凭据和 IP 记录，请勿公开。
 - 支持 Trojan TCP CONNECT 和 UDP ASSOCIATE，目标为公网 IPv4 或解析到公网 IPv4 的域名。不支持 IPv6 目标及 TCP 25。建议在服务器防火墙额外限制出站访问内网、云元数据和本机服务。不要在日志中记录完整订阅地址。
 
 ## UDP 转发

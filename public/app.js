@@ -56,7 +56,9 @@ function signedOut(message = '') {
   clearSubscription();
   rows.clear();
   $('rows').replaceChildren();
-  for (const id of ['up','down','enabled','online','sync','udpStatus','udpUp','udpDown','udpOnline']) $(id).textContent = '';
+  for (const id of ['up','down','enabled','online','sync','udpStatus','udpUp','udpDown','udpOnline','tcpOnline','activeDevices','version','hostAge','serviceAge','cpu','processCpu','ram','ramSize','rss']) $(id).textContent = '';
+  $('monitor').hidden = true;
+  $('cpuBar').value = $('ramBar').value = 0;
   $('panel').hidden = true;
   $('entry').hidden = login.hidden = false;
   $('loading').hidden = $('toast').hidden = true;
@@ -219,17 +221,53 @@ function clearSubscription() {
   hideUrl();
 }
 
+function duration(seconds) {
+  if (!Number.isFinite(seconds)) return '—';
+  const days = Math.floor(seconds / 86400);
+  const hours = Math.floor(seconds / 3600) % 24;
+  const minutes = Math.floor(seconds / 60) % 60;
+  if (days) return `${days} 天 ${hours} 小时`;
+  if (hours) return `${hours} 小时 ${minutes} 分`;
+  return `${minutes} 分 ${Math.floor(seconds % 60)} 秒`;
+}
+
+function renderMonitor(server) {
+  $('monitor').hidden = !server;
+  if (!server) { $('version').textContent = ''; return; }
+  const percent = n => Number.isFinite(n) ? `${n.toFixed(1)}%` : '—';
+  const memory = server.memoryTotal > 0 && Number.isFinite(server.memoryUsed)
+    ? 100 * server.memoryUsed / server.memoryTotal : null;
+  $('hostAge').textContent = duration(server.uptimeSeconds);
+  $('serviceAge').textContent = duration(server.serviceSeconds);
+  $('cpu').textContent = server.cpuPercent == null && server.serviceSeconds < 3 ? '采样中' : percent(server.cpuPercent);
+  $('processCpu').textContent = percent(server.processCpuPercent);
+  $('ram').textContent = percent(memory);
+  $('ramSize').textContent = `${bytes(server.memoryUsed)} / ${bytes(server.memoryTotal)}`;
+  $('rss').textContent = bytes(server.rss);
+  for (const [id,value] of [['cpuBar',server.cpuPercent],['ramBar',memory]]) {
+    $(id).value = value ?? 0;
+    $(id).hidden = !Number.isFinite(value);
+    $(id).classList.toggle('high',value >= 90);
+  }
+  $('version').textContent = [`v${server.version}`,server.runtime,server.platform,server.build].filter(Boolean).join(' · ');
+}
+
 function render() {
   const {devices} = data;
+  renderMonitor(data.server);
   $('down').textContent = bytes(data.down);
   $('up').textContent = bytes(data.up);
-  $('online').textContent = devices.reduce((sum, d) => sum + d.online, 0);
+  const online = devices.reduce((sum, d) => sum + d.online, 0);
+  const udpOnline = devices.reduce((sum, d) => sum + d.udpOnline, 0);
+  $('online').textContent = online;
+  $('tcpOnline').textContent = Math.max(0, online - udpOnline);
+  $('activeDevices').textContent = devices.filter(d => d.online > 0).length;
   $('enabled').textContent = devices.filter(d => d.enabled).length + ' / ' + devices.length;
   $('udpStatus').textContent = data.udpEnabled ? '全局 UDP 已开启' : '全局 UDP 已关闭';
   $('udpStatus').className = data.udpEnabled ? 'pill' : 'pill off';
   $('udpDown').textContent = bytes(data.udpDown);
   $('udpUp').textContent = bytes(data.udpUp);
-  $('udpOnline').textContent = devices.reduce((sum, d) => sum + d.udpOnline, 0);
+  $('udpOnline').textContent = udpOnline;
   const list = $('rows');
   const current = new Map();
   let index = 0;
@@ -390,7 +428,8 @@ $('refresh').onclick = () => refresh(true);
 function poll() {
   if (data && !document.hidden && !busy && !modal.open && !$('refresh').disabled) refresh();
 }
-setInterval(poll, 15000);
+setInterval(() => { if (!logsActive) poll(); }, 5000);
+setInterval(() => { if (logsActive) poll(); }, 15000);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) hideUrl();
   else poll();

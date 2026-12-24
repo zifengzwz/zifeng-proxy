@@ -183,6 +183,16 @@ def exercise(panel,tcp_port,udp_port):
     panel.api('login',{'password':AUTH['password']},401)
     panel.api('login',AUTH)
     before=panel.me()
+    server=before['server']
+    assert server['runtime']=='C++20' and server['platform'].startswith('Linux ')
+    assert server['version'] and server['uptimeSeconds']>=server['serviceSeconds']>=0
+    assert 0<=server['memoryUsed']<=server['memoryTotal'] and server['rss']>0
+    deadline=time.monotonic()+5
+    while server['cpuPercent'] is None and time.monotonic()<deadline:
+        time.sleep(.25)
+        server=panel.me()['server']
+    assert 0<=server['cpuPercent']<=100 and 0<=server['processCpuPercent']<=100
+    assert server['serviceSeconds']>=2
     assert before['up']==12 and before['down']==7 and before['devices'][0]['udpUp']==0
     assert before['devices'][0]['url']==panel.origin+'/sub/'+OLD_LINK
     assert OLD_SECRET in panel.raw('/sub/'+OLD_LINK)

@@ -42,6 +42,19 @@ header{background:white;border-bottom:1px solid var(--line)}
 .bar{justify-content:space-between}
 header .bar{min-height:74px}
 .dashboard{padding-block:36px}
+.monitor{margin-top:18px;padding:18px 22px 20px}
+.monitor h2{font-size:18px}
+.health{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin-top:16px;font-variant-numeric:tabular-nums}
+.health>div{padding:0 20px;border-left:1px solid var(--line)}
+.health>div:first-child{padding-left:0;border:0}
+.health span,.health small{display:block;color:var(--muted);font-size:13px}
+.health strong{display:block;font-size:clamp(19px,2vw,26px);margin:4px 0 6px}
+.health b{color:#173b50;font-weight:600}
+.health progress{display:block;width:100%;height:6px;border:0;overflow:hidden;border-radius:4px;background:#e5eff1;accent-color:var(--teal);margin:0 0 8px}
+.health progress::-webkit-progress-bar{background:#e5eff1}
+.health progress::-webkit-progress-value{background:var(--teal);border-radius:4px}
+.health progress.high{accent-color:#c06a1d}
+.health progress.high::-webkit-progress-value{background:#c06a1d}
 .metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin:20px 0 14px}
 .metrics>div,.list{background:white;border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);overflow:hidden}
 .metrics>div{padding:21px 24px;position:relative}
@@ -108,6 +121,12 @@ nav [aria-pressed=true]{background:white;color:var(--teal);box-shadow:0 1px 5px 
   .metrics>div{padding:17px}
 }
 @media(max-width:760px){
+  .monitor{padding:14px}
+  .monitor .bar{gap:4px}
+  .health{grid-template-columns:repeat(2,minmax(0,1fr));row-gap:18px}
+  .health>div{padding:0 0 0 12px}
+  .health>div:nth-child(odd){border:0;padding:0 12px 0 0}
+  .health small{font-size:12px;overflow-wrap:anywhere}
   nav{order:3;flex-basis:100%;margin:0}
   nav button{flex:1}
   #filters{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}

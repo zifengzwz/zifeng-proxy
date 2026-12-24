@@ -47,17 +47,25 @@
     <main class="wrap dashboard">
       <div class="bar"><h1 id="heading">使用概览</h1><div class="actions"><small id="sync"></small><button id="refresh">刷新</button></div></div>
       <div id="devicesView">
+      <section id="monitor" class="list monitor" aria-label="服务器运行状态" hidden>
+        <div class="bar"><h2>服务器状态</h2><small>每 5 秒刷新 · 代理进程占用单独列出</small></div>
+        <div class="health">
+          <div><span>服务器运行时间</span><strong id="hostAge">—</strong><small>代理已运行 <b id="serviceAge">—</b></small></div>
+          <div><span>CPU 使用率</span><strong id="cpu">—</strong><progress id="cpuBar" aria-label="服务器 CPU 使用率" max="100" value="0"></progress><small>代理进程 <b id="processCpu">—</b></small></div>
+          <div><span>内存使用率</span><strong id="ram">—</strong><progress id="ramBar" aria-label="服务器内存使用率" max="100" value="0"></progress><small id="ramSize">—</small><small>代理进程 <b id="rss">—</b></small></div>
+          <div><span>当前代理连接</span><strong id="online">—</strong><small>TCP <b id="tcpOnline">—</b> · UDP <b id="udpOnline">—</b></small></div>
+        </div>
+      </section>
       <section class="metrics" aria-label="我的流量与连接">
         <div><span>累计下载</span><i aria-hidden="true">↓</i><strong id="down"></strong></div>
         <div><span>累计上传</span><i aria-hidden="true">↑</i><strong id="up"></strong></div>
-        <div><span>当前连接</span><i aria-hidden="true">⇄</i><strong id="online"></strong></div>
+        <div><span>在线设备</span><i aria-hidden="true">⇄</i><strong id="activeDevices"></strong></div>
         <div><span>已启用设备 / 总数</span><strong id="enabled"></strong></div>
       </section>
       <section class="udp-summary" aria-label="全局 UDP 状态与流量">
         <strong id="udpStatus"></strong>
         <span>UDP 下载 <b id="udpDown"></b></span>
         <span>UDP 上传 <b id="udpUp"></b></span>
-        <span>UDP 当前连接 <b id="udpOnline"></b></span>
       </section>
       <section class="list">
         <div class="tools"><div class="bar"><h2>我的设备</h2><button id="add" class="primary">＋ 添加设备</button></div><small>请为每台设备单独添加订阅。将同一份凭据复制到多台设备会合并统计。</small></div>
@@ -79,7 +87,7 @@
         </div>
         <div id="logRows"></div>
       </section>
-      <footer>子峰代理 &nbsp; / &nbsp; {{ORIGIN}}</footer>
+      <footer>子峰代理 <span id="version"></span> &nbsp; / &nbsp; {{ORIGIN}}</footer>
     </main>
   </div>
   <dialog aria-labelledby="title" id="modal">

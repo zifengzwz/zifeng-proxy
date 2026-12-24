@@ -1,4 +1,5 @@
 #include "core.hpp"
+#include "monitor.hpp"
 #include <httplib.h>
 #include <openssl/crypto.h>
 #include <openssl/evp.h>
@@ -250,6 +251,7 @@ class Panel final : public Web {
     Relay& relay;
     const Config& cfg;
     Sessions sessions;
+    Monitor monitor;
     std::mutex changes;
     std::string page = asset("public/index.html");
     const std::string css = asset("public/style.css"), script = asset("public/app.js");
@@ -286,6 +288,7 @@ class Panel final : public Web {
         }
         json data = {{"up", up}, {"down", down}, {"udpEnabled", cfg.udp_enabled},
                      {"udpUp", udp_up}, {"udpDown", udp_down}};
+        data["server"] = monitor.snapshot();
         data["devices"] = std::move(devices);
         return data;
     }
