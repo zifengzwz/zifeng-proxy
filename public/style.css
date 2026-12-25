@@ -97,6 +97,14 @@ nav{display:flex;gap:4px;background:#edf3f5;border-radius:11px;padding:4px;margi
 nav button{background:transparent;color:var(--muted);border-color:transparent}
 nav [aria-pressed=true]{background:white;color:var(--teal);box-shadow:0 1px 5px #153d4b1c}
 #logsView{margin-top:20px}
+#speedView{margin-top:20px}
+#speedView select{height:38px;padding:0 10px;font-size:14px}
+.speed-grid{margin-top:0;padding:22px;border-bottom:1px solid var(--line)}
+.speed-history .tools{padding:14px 22px}
+.speed-history h3{margin:0;font-size:15px;color:var(--muted)}
+.speed-row{display:grid;grid-template-columns:100px 78px repeat(3,minmax(0,1fr));gap:12px;align-items:center;padding:14px 22px;font-size:14px;font-variant-numeric:tabular-nums}
+.speed-row+.speed-row{border-top:1px solid #e9eff3}
+.speed-row small{display:block;color:var(--muted);font-size:12px}
 #filters{display:grid;grid-template-columns:.75fr 1fr 1fr 1.45fr 1.45fr;gap:14px;margin-top:16px}
 #filters label,#filters input,#filters select{min-width:0;margin-top:0}
 #filters input,#filters select{margin-top:6px;padding:8px;height:43px;font-size:14px}
@@ -121,6 +129,8 @@ nav [aria-pressed=true]{background:white;color:var(--teal);box-shadow:0 1px 5px 
   .metrics>div{padding:17px}
 }
 @media(max-width:760px){
+  .speed-grid{padding:14px}
+  .speed-row{grid-template-columns:1fr 1fr;padding:14px;gap:8px}
   .monitor{padding:14px}
   .monitor .bar{gap:4px}
   .health{grid-template-columns:repeat(2,minmax(0,1fr));row-gap:18px}

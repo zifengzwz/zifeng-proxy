@@ -41,7 +41,7 @@
   <div id="panel" hidden>
     <header><div class="wrap bar">
       <div class="brand"><svg aria-hidden="true"><use href="#wind"/></svg>子峰代理</div>
-      <nav aria-label="管理视图"><button id="devicesTab" aria-controls="devicesView" aria-pressed="true">设备管理</button><button id="logsTab" aria-controls="logsView" aria-pressed="false">日志管理</button></nav>
+      <nav aria-label="管理视图"><button id="devicesTab" aria-controls="devicesView" aria-pressed="true">设备管理</button><button id="speedTab" aria-controls="speedView" aria-pressed="false">测速测试</button><button id="logsTab" aria-controls="logsView" aria-pressed="false">日志管理</button></nav>
       <div class="actions"><button id="logout">退出登录</button></div>
     </div></header>
     <main class="wrap dashboard">
@@ -72,6 +72,28 @@
         <div id="rows"></div>
       </section>
       </div>
+      <section id="speedView" class="list" hidden>
+        <div class="tools">
+          <div class="bar">
+            <h2>网络测速</h2>
+            <div class="actions">
+              <select id="speedThreads" aria-label="并发线程数"><option value="1">单线程</option><option value="2" selected>2 线程</option><option value="4">4 线程</option></select>
+              <button id="speedStart" class="primary">开始测速</button>
+            </div>
+          </div>
+          <small>通过当前 HTTPS 加密链路测试本机与服务器之间的延迟、下载与上传速率。关闭代理可测直连速度，开启代理可测经过代理的链路速度。</small>
+        </div>
+        <div class="health speed-grid">
+          <div><span>HTTPS 延迟</span><strong id="speedPing">—</strong><small id="speedJitter">最低 — · 抖动 —</small></div>
+          <div><span>下载速率</span><strong id="speedDown">—</strong><small id="speedDownSub">等待测试</small></div>
+          <div><span>上传速率</span><strong id="speedUp">—</strong><small id="speedUpSub">等待测试</small></div>
+          <div><span>测试进度</span><strong id="speedState">待开始</strong><progress id="speedProgress" aria-label="测速进度" max="100" value="0"></progress><small id="speedNote">点击「开始测速」依次测试延迟、下载与上传</small></div>
+        </div>
+        <div class="speed-history">
+          <div class="tools"><h3>本次测速记录</h3></div>
+          <div id="speedRows"><div class="empty">暂无测速记录</div></div>
+        </div>
+      </section>
       <section id="logsView" class="list" hidden>
         <div class="tools">
           <div class="bar"><h2>日志筛选</h2><button id="clearLogs" class="danger">清空全部日志</button></div>

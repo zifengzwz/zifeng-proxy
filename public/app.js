@@ -4,7 +4,8 @@ const $ = id => document.getElementById(id);
 const login = $('login'), modal = $('modal'), edit = $('edit');
 let data = null, busy = false, requestId = 0, timer;
 let rows = new Map();
-let logsActive = false, logQuery = '';
+let view = 'devices', logQuery = '';
+let speedRun = null, speedHistory = [];
 const filters = $('filters');
 
 function element(tag, text, css) {
@@ -47,11 +48,14 @@ async function api(path, payload) {
 }
 
 function signedOut(message = '') {
+  stopSpeedtest(true);
+  speedHistory = [];
+  resetSpeedUI();
   if (modal.open) modal.close();
   data = null;
   filters.reset();
   logQuery = '';
-  setView(false);
+  setView('devices');
   resetLogRows();
   clearSubscription();
   rows.clear();
@@ -67,12 +71,14 @@ function signedOut(message = '') {
 }
 
 async function refresh(manual = false) {
+  if (view === 'speed') return;
   const ticket = ++requestId;
   $('refresh').disabled = true;
+  const currentView = view;
   try {
-    const next = await api(logsActive ? 'logs' + logQuery : 'me');
+    const next = await api(currentView === 'logs' ? 'logs' + logQuery : 'me');
     if (ticket !== requestId) return;
-    if (logsActive) renderLogs(next);
+    if (currentView === 'logs') renderLogs(next);
     else {
       data = next;
       render();
@@ -87,8 +93,8 @@ async function refresh(manual = false) {
     if (error.status === 401) signedOut(data ? '登录已过期，请重新登录。' : '');
     else if (!data) signedOut(error.message);
     else {
-      if (logsActive && !$('logRows').childElementCount) $('logStatus').textContent = error.message;
-      $('sync').textContent = logsActive ? '日志刷新失败' : '刷新失败，显示上次数据';
+      if (currentView === 'logs' && !$('logRows').childElementCount) $('logStatus').textContent = error.message;
+      $('sync').textContent = currentView === 'logs' ? '日志刷新失败' : '刷新失败，显示上次数据';
       $('sync').className = 'error';
       if (manual) toast(error.message);
     }
@@ -104,7 +110,7 @@ async function save(path, payload, message) {
   const form = modal.open ? edit : login;
   const errorBox = $(modal.open ? 'error' : 'loginError');
   errorBox.textContent = '';
-  const controls = [...form.elements, ...filters.elements, $('devicesTab'), $('logsTab'), $('clearLogs'),
+  const controls = [...form.elements, ...filters.elements, $('devicesTab'), $('speedTab'), $('logsTab'), $('clearLogs'),
     $('refresh'), $('logout'), $('add'), ...$('rows').querySelectorAll('button:enabled')];
   controls.forEach(node => { node.disabled = true; });
   try {
@@ -125,13 +131,17 @@ async function save(path, payload, message) {
   }
 }
 
-function setView(logs) {
-  logsActive = logs;
-  $('devicesTab').setAttribute('aria-pressed', String(!logs));
-  $('logsTab').setAttribute('aria-pressed', String(logs));
-  $('devicesView').hidden = logs;
-  $('logsView').hidden = !logs;
-  $('heading').textContent = logs ? '日志管理' : '使用概览';
+function setView(next) {
+  if (view === 'speed' && next !== 'speed') stopSpeedtest(true);
+  view = next;
+  $('devicesTab').setAttribute('aria-pressed', String(next === 'devices'));
+  $('speedTab').setAttribute('aria-pressed', String(next === 'speed'));
+  $('logsTab').setAttribute('aria-pressed', String(next === 'logs'));
+  $('devicesView').hidden = next !== 'devices';
+  $('speedView').hidden = next !== 'speed';
+  $('logsView').hidden = next !== 'logs';
+  $('refresh').hidden = next === 'speed';
+  $('heading').textContent = next === 'logs' ? '日志管理' : next === 'speed' ? '测速测试' : '使用概览';
   $('sync').textContent = '';
 }
 
@@ -140,17 +150,18 @@ function resetLogRows(message = '') {
   $('logStatus').textContent = message;
 }
 
-function switchView(logs) {
-  if (busy || !data || logsActive === logs) return;
-  setView(logs);
-  resetLogRows(logs ? '正在加载日志…' : '');
-  refresh();
+function switchView(next) {
+  if (busy || !data || view === next) return;
+  setView(next);
+  if (next === 'logs') resetLogRows('正在加载日志…');
+  if (next !== 'speed') refresh();
 }
-$('devicesTab').onclick = () => switchView(false);
-$('logsTab').onclick = () => switchView(true);
+$('devicesTab').onclick = () => switchView('devices');
+$('speedTab').onclick = () => switchView('speed');
+$('logsTab').onclick = () => switchView('logs');
 
 function applyFilters() {
-  if (busy || !logsActive) return;
+  if (busy || view !== 'logs') return;
   const values = Object.fromEntries(new FormData(filters));
   const params = new URLSearchParams();
   for (const key of ['type','device','ip']) {
@@ -425,11 +436,275 @@ login.onsubmit = event => {
 };
 $('logout').onclick = () => save('logout', {}, '已退出登录');
 $('refresh').onclick = () => refresh(true);
-function poll() {
-  if (data && !document.hidden && !busy && !modal.open && !$('refresh').disabled) refresh();
+function formatMbps(bytesPerSec) {
+  const mbps = (bytesPerSec * 8) / 1e6;
+  return mbps >= 100 ? mbps.toFixed(1) + ' Mbps' : mbps.toFixed(2) + ' Mbps';
 }
-setInterval(() => { if (!logsActive) poll(); }, 5000);
-setInterval(() => { if (logsActive) poll(); }, 15000);
+
+function formatMBs(bytesPerSec) {
+  return (bytesPerSec / 1048576).toFixed(2) + ' MB/s';
+}
+
+function resetSpeedUI() {
+  $('speedPing').textContent = '—';
+  $('speedJitter').textContent = '最低 — · 抖动 —';
+  $('speedDown').textContent = '—';
+  $('speedDownSub').textContent = '等待测试';
+  $('speedUp').textContent = '—';
+  $('speedUpSub').textContent = '等待测试';
+  $('speedState').textContent = '待开始';
+  $('speedNote').textContent = '点击「开始测速」依次测试延迟、下载与上传';
+  $('speedProgress').value = 0;
+  renderSpeedHistory();
+}
+
+function renderSpeedHistory() {
+  const list = $('speedRows');
+  if (!speedHistory.length) {
+    list.replaceChildren(element('div', '暂无测速记录', 'empty'));
+    return;
+  }
+  list.replaceChildren(...speedHistory.map(item => {
+    const row = element('div', null, 'speed-row');
+    row.append(
+      element('span', item.time),
+      element('span', item.threads + ' 线程', 'pill off'),
+      (() => { const d = element('div'); d.append(element('strong', item.ping), element('small', item.jitter)); return d; })(),
+      (() => { const d = element('div'); d.append(element('strong', item.down), element('small', '下载')); return d; })(),
+      (() => { const d = element('div'); d.append(element('strong', item.up), element('small', '上传')); return d; })()
+    );
+    return row;
+  }));
+}
+
+function stopSpeedtest(silent = false) {
+  if (!speedRun) return;
+  const run = speedRun;
+  run.stopped = true;
+  speedRun = null;
+  for (const a of run.aborts) { try { a.abort(); } catch {} }
+  for (const x of run.xhrs) { try { x.abort(); } catch {} }
+  $('speedStart').textContent = '开始测速';
+  $('speedStart').className = 'primary';
+  $('speedThreads').disabled = false;
+  if (!silent) {
+    $('speedState').textContent = '已中止';
+    $('speedNote').textContent = '测速已手动停止';
+  }
+}
+
+function makeRandomPayload(size) {
+  const buf = new Uint8Array(size);
+  for (let offset = 0; offset < size; offset += 65536) {
+    crypto.getRandomValues(buf.subarray(offset, Math.min(offset + 65536, size)));
+  }
+  return buf;
+}
+
+async function measurePing(run, base) {
+  $('speedState').textContent = '测试延迟中…';
+  $('speedNote').textContent = '正在采样 HTTPS 往返延迟（1 次预热 + 8 次测量）';
+  const samples = [];
+  for (let i = 0; i < 9; i++) {
+    if (run.stopped) return null;
+    const abort = new AbortController();
+    run.aborts.push(abort);
+    const start = performance.now();
+    const res = await fetch(base + 'ping?_=' + Date.now() + '_' + i, {
+      credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal: abort.signal
+    });
+    const elapsed = performance.now() - start;
+    if (res.status === 401) { const err = new Error('登录已过期'); err.status = 401; throw err; }
+    if (!res.ok) throw new Error(`延迟测试失败（${res.status}）`);
+    await res.text();
+    if (i > 0) {
+      samples.push(elapsed);
+      const avg = samples.reduce((a, b) => a + b, 0) / samples.length;
+      const min = Math.min(...samples);
+      let jitter = 0;
+      for (let j = 1; j < samples.length; j++) jitter += Math.abs(samples[j] - samples[j - 1]);
+      if (samples.length > 1) jitter /= samples.length - 1;
+      $('speedPing').textContent = avg.toFixed(1) + ' ms';
+      $('speedJitter').textContent = `最低 ${min.toFixed(1)} ms · 抖动 ${jitter.toFixed(1)} ms`;
+      $('speedProgress').value = Math.round((samples.length / 8) * 20);
+    }
+  }
+  return {ping: $('speedPing').textContent, jitter: $('speedJitter').textContent};
+}
+
+async function measureDownload(run, base, threads) {
+  $('speedState').textContent = '测试下载中…';
+  $('speedNote').textContent = `正在使用 ${threads} 条 HTTPS 流下载测速（持续 6 秒）`;
+  const duration = 6000;
+  const start = performance.now();
+  let received = 0;
+  let authExpired = false;
+  const phaseAborts = [];
+  const ticker = setInterval(() => {
+    const elapsed = Math.max((performance.now() - start) / 1000, 0.05);
+    const rate = received / elapsed;
+    $('speedDown').textContent = formatMbps(rate);
+    $('speedDownSub').textContent = `${formatMBs(rate)} · 已接收 ${bytes(received)}`;
+    $('speedProgress').value = 20 + Math.min(40, Math.round((elapsed / (duration / 1000)) * 40));
+  }, 150);
+  const deadline = setTimeout(() => {
+    for (const a of phaseAborts) { try { a.abort(); } catch {} }
+  }, duration);
+  async function worker(index) {
+    while (!run.stopped && performance.now() - start < duration) {
+      const abort = new AbortController();
+      run.aborts.push(abort);
+      phaseAborts.push(abort);
+      try {
+        const res = await fetch(base + 'download?mb=16&_=' + Date.now() + '_' + index + '_' + Math.random(), {
+          credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal: abort.signal
+        });
+        if (res.status === 401) { authExpired = true; return; }
+        if (!res.ok) break;
+        const reader = res.body.getReader();
+        for (;;) {
+          const {done, value} = await reader.read();
+          if (done) break;
+          received += value.byteLength;
+        }
+      } catch {
+        break;
+      }
+    }
+  }
+  try {
+    await Promise.all(Array.from({length: threads}, (_, i) => worker(i)));
+  } finally {
+    clearInterval(ticker);
+    clearTimeout(deadline);
+  }
+  if (authExpired) { const err = new Error('登录已过期'); err.status = 401; throw err; }
+  if (run.stopped) return null;
+  const elapsed = Math.max((performance.now() - start) / 1000, 0.05);
+  const rate = received / elapsed;
+  const label = formatMbps(rate);
+  $('speedDown').textContent = label;
+  $('speedDownSub').textContent = `${formatMBs(rate)} · 已接收 ${bytes(received)}`;
+  $('speedProgress').value = 60;
+  return label;
+}
+
+async function measureUpload(run, base, threads) {
+  $('speedState').textContent = '测试上传中…';
+  $('speedNote').textContent = `正在使用 ${threads} 条 HTTPS 流上传测速（持续 6 秒）`;
+  const duration = 6000;
+  const payload = makeRandomPayload(1024 * 1024);
+  const start = performance.now();
+  let sent = 0;
+  let authExpired = false;
+  const phaseXhrs = [];
+  const ticker = setInterval(() => {
+    const elapsed = Math.max((performance.now() - start) / 1000, 0.05);
+    const rate = sent / elapsed;
+    $('speedUp').textContent = formatMbps(rate);
+    $('speedUpSub').textContent = `${formatMBs(rate)} · 已发送 ${bytes(sent)}`;
+    $('speedProgress').value = 60 + Math.min(40, Math.round((elapsed / (duration / 1000)) * 40));
+  }, 150);
+  const deadline = setTimeout(() => {
+    for (const x of phaseXhrs) { try { x.abort(); } catch {} }
+  }, duration);
+  function sendOnce() {
+    return new Promise(resolve => {
+      const xhr = new XMLHttpRequest();
+      run.xhrs.push(xhr);
+      phaseXhrs.push(xhr);
+      let last = 0;
+      xhr.upload.onprogress = e => {
+        if (e.loaded > last) { sent += e.loaded - last; last = e.loaded; }
+      };
+      xhr.onload = () => {
+        if (xhr.status === 401) authExpired = true;
+        resolve(xhr.status >= 200 && xhr.status < 300);
+      };
+      xhr.onerror = xhr.onabort = () => resolve(false);
+      xhr.open('POST', base + 'upload?_=' + Date.now() + '_' + Math.random());
+      xhr.withCredentials = true;
+      xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+      xhr.send(payload);
+    });
+  }
+  async function worker() {
+    while (!run.stopped && performance.now() - start < duration) {
+      const ok = await sendOnce();
+      if (!ok || authExpired) break;
+    }
+  }
+  try {
+    await Promise.all(Array.from({length: threads}, () => worker()));
+  } finally {
+    clearInterval(ticker);
+    clearTimeout(deadline);
+  }
+  if (authExpired) { const err = new Error('登录已过期'); err.status = 401; throw err; }
+  if (run.stopped) return null;
+  const elapsed = Math.max((performance.now() - start) / 1000, 0.05);
+  const rate = sent / elapsed;
+  const label = formatMbps(rate);
+  $('speedUp').textContent = label;
+  $('speedUpSub').textContent = `${formatMBs(rate)} · 已发送 ${bytes(sent)}`;
+  $('speedProgress').value = 100;
+  return label;
+}
+
+async function startSpeedtest() {
+  if (speedRun) { stopSpeedtest(); return; }
+  if (busy || !data) return;
+  const threads = Number($('speedThreads').value) || 2;
+  const base = location.pathname.replace(/\/$/, '') + '/api/speedtest/';
+  const run = {aborts: [], xhrs: [], stopped: false};
+  speedRun = run;
+  $('speedStart').textContent = '停止测速';
+  $('speedStart').className = 'primary danger';
+  $('speedThreads').disabled = true;
+  $('speedPing').textContent = $('speedDown').textContent = $('speedUp').textContent = '—';
+  $('speedJitter').textContent = '最低 — · 抖动 —';
+  $('speedDownSub').textContent = $('speedUpSub').textContent = '等待测试';
+  $('speedProgress').value = 0;
+  try {
+    const ping = await measurePing(run, base);
+    if (!ping || run.stopped) return;
+    const down = await measureDownload(run, base, threads);
+    if (!down || run.stopped) return;
+    const up = await measureUpload(run, base, threads);
+    if (!up || run.stopped) return;
+    $('speedState').textContent = '测试完成';
+    $('speedNote').textContent = new Date().toLocaleTimeString('zh-CN') + ' 完成本次测速';
+    speedHistory.unshift({
+      time: new Date().toLocaleTimeString('zh-CN', {hour12:false}),
+      threads, ping: ping.ping, jitter: ping.jitter, down, up
+    });
+    if (speedHistory.length > 10) speedHistory.length = 10;
+    renderSpeedHistory();
+    toast('网络测速完成');
+  } catch (error) {
+    if (run.stopped) return;
+    if (error.status === 401) signedOut('登录已过期，请重新登录。');
+    else {
+      $('speedState').textContent = '测试失败';
+      $('speedNote').textContent = error.message || '网络请求异常';
+      toast(error.message || '测速失败');
+    }
+  } finally {
+    if (speedRun === run) {
+      speedRun = null;
+      $('speedStart').textContent = '开始测速';
+      $('speedStart').className = 'primary';
+      $('speedThreads').disabled = false;
+    }
+  }
+}
+$('speedStart').onclick = startSpeedtest;
+
+function poll() {
+  if (data && view !== 'speed' && !document.hidden && !busy && !modal.open && !$('refresh').disabled) refresh();
+}
+setInterval(() => { if (view === 'devices') poll(); }, 5000);
+setInterval(() => { if (view === 'logs') poll(); }, 15000);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) hideUrl();
   else poll();

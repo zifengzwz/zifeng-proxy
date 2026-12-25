@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <charconv>
 #include <chrono>
 #include <cmath>
@@ -28,10 +29,27 @@ using httplib::Response;
 using nlohmann::json;
 using namespace std::chrono_literals;
 constexpr size_t max_body = 4096;
+constexpr size_t max_upload = 8 * 1024 * 1024;
+constexpr size_t max_download_mb = 64;
+constexpr int max_speedtest_streams = 4;
 
 struct HttpError {
     int status;
     const char* message;
+};
+
+struct StreamSlot {
+    std::atomic<int>& counter;
+    explicit StreamSlot(std::atomic<int>& c) : counter(c) {
+        int current = counter.load(std::memory_order_relaxed);
+        while (current < max_speedtest_streams) {
+            if (counter.compare_exchange_weak(current, current + 1, std::memory_order_acq_rel)) return;
+        }
+        throw HttpError{429, "测速连接数已达上限，请稍后重试"};
+    }
+    ~StreamSlot() { counter.fetch_sub(1, std::memory_order_acq_rel); }
+    StreamSlot(const StreamSlot&) = delete;
+    StreamSlot& operator=(const StreamSlot&) = delete;
 };
 
 void check(bool ok, int status = 400, const char* message = "请求参数错误") {
@@ -253,6 +271,8 @@ class Panel final : public Web {
     Sessions sessions;
     Monitor monitor;
     std::mutex changes;
+    std::atomic<int> speedtest_streams{0};
+    std::array<char, 256 * 1024> random_chunk;
     std::string page = asset("public/index.html");
     const std::string css = asset("public/style.css"), script = asset("public/app.js");
     httplib::SSLServer server;
@@ -293,6 +313,53 @@ class Panel final : public Web {
         return data;
     }
 
+    void speedtest_download(const Request& req, Response& res) {
+        size_t mb = 8;
+        if (req.has_param("mb")) {
+            const auto raw = req.get_param_value("mb");
+            const auto [p, ec] = std::from_chars(raw.data(), raw.data() + raw.size(), mb);
+            check(ec == std::errc{} && p == raw.data() + raw.size() && mb >= 1 && mb <= max_download_mb);
+        }
+        auto slot = std::make_shared<StreamSlot>(speedtest_streams);
+        const size_t total = mb * 1024 * 1024;
+        res.set_header("Cache-Control", "no-store, no-transform");
+        res.set_content_provider(
+            total, "application/octet-stream",
+            [this](size_t offset, size_t length, httplib::DataSink& sink) {
+                const size_t pos = offset % random_chunk.size();
+                const size_t n = std::min({length, random_chunk.size() - pos, size_t(65536)});
+                return sink.write(random_chunk.data() + pos, n);
+            },
+            [slot](bool) {});
+    }
+
+    void speedtest_upload(const Request& req, Response& res, const httplib::ContentReader& reader) {
+        check(!req.has_header("Origin") || (req.get_header_value_count("Origin") == 1 &&
+              req.get_header_value("Origin") == cfg.origin), 403);
+        sessions.authorize(session_id(req), false, res);
+        check(!req.has_header("Content-Encoding"), 415);
+        if (req.has_header("Content-Length")) {
+            check(req.get_header_value_count("Content-Length") == 1 && !req.has_header("Transfer-Encoding"));
+            const auto len = req.get_header_value("Content-Length");
+            size_t n = 0;
+            const auto [p, ec] = std::from_chars(len.data(), len.data() + len.size(), n);
+            check(ec == std::errc{} && p == len.data() + len.size());
+            check(n <= max_upload, 413);
+        } else {
+            check(req.get_header_value_count("Transfer-Encoding") == 1 &&
+                  lower(req.get_header_value("Transfer-Encoding")) == "chunked");
+        }
+        StreamSlot slot(speedtest_streams);
+        size_t received = 0;
+        const bool ok = reader([&](const char*, size_t size) {
+            check(size <= max_upload - received, 413);
+            received += size;
+            return true;
+        });
+        check(ok);
+        send(res, {{"ok", true}, {"bytes", received}});
+    }
+
     void get(const Request& req, Response& res, std::string_view path) {
         if (path.empty() || path == "/") {
             state.log("access", "访问管理页", client_ip(req));
@@ -305,6 +372,8 @@ class Panel final : public Web {
             check(path.starts_with("/api/"), 404, "不存在");
             sessions.authorize(session_id(req), false, res);
             if (path == "/api/me") return send(res, overview());
+            if (path == "/api/speedtest/ping") return send(res, {{"ok", true}});
+            if (path == "/api/speedtest/download") return speedtest_download(req, res);
             check(path == "/api/logs", 405);
             try {
                 send(res, state.logs.query({req.params.begin(), req.params.end()}));
@@ -355,6 +424,7 @@ class Panel final : public Web {
 
     void post(const Request& req, Response& res, const httplib::ContentReader& reader) {
         const auto path = std::string_view(req.path).substr(cfg.prefix.size());
+        if (path == "/api/speedtest/upload") return speedtest_upload(req, res, reader);
         const auto ip = client_ip(req);
         const auto id = session_id(req);
         const auto body = read_json(req, reader, cfg);
@@ -391,7 +461,7 @@ class Panel final : public Web {
             {"Content-Security-Policy", "default-src 'self'; object-src 'none'; base-uri 'none'; "
                                         "frame-ancestors 'none'; form-action 'self'"}
         });
-        server.set_read_timeout(15).set_write_timeout(15).set_payload_max_length(max_body);
+        server.set_read_timeout(30).set_write_timeout(30).set_payload_max_length(max_upload);
         // Early rejections may leave a request body unread. Never reuse that connection.
         server.set_keep_alive_max_count(1);
         server.set_pre_routing_handler([this](const Request& req, Response& res) {
@@ -415,7 +485,7 @@ class Panel final : public Web {
             check(req.method == "POST", 415);
             // Don't let unmatched POSTs fall back to the library's buffered body reader.
             check(path == "/api/login" || path == "/api/logout" || path == "/api/devices" ||
-                  path == "/api/device" || path == "/api/logs/clear", 404, "不存在");
+                  path == "/api/device" || path == "/api/logs/clear" || path == "/api/speedtest/upload", 404, "不存在");
             return Result::Unhandled;
         });
         server.Post(cfg.prefix + "/api/[a-z/]{1,32}",
@@ -441,6 +511,8 @@ public:
                               server(cfg.cert.c_str(), cfg.key.c_str()) {
         if (!server.is_valid() || !SSL_CTX_set_min_proto_version(server.ssl_context(), TLS1_2_VERSION) ||
             SSL_CTX_check_private_key(server.ssl_context()) != 1) throw std::runtime_error("HTTPS 证书或私钥无效");
+        if (RAND_bytes(reinterpret_cast<unsigned char*>(random_chunk.data()),
+                       static_cast<int>(random_chunk.size())) != 1) throw std::runtime_error("初始化测速缓冲区失败");
         replace_all(page, "{{ORIGIN}}", cfg.origin);
         replace_all(page, "{{PREFIX}}", cfg.prefix);
         configure();
@@ -452,7 +524,7 @@ public:
         // listen_after_bind marks the server running before constructing its pool.
         // Wait for that point so an immediate stop() cannot miss the listener.
         server.new_task_queue = [this] {
-            auto* pool = new httplib::ThreadPool(4);
+            auto* pool = new httplib::ThreadPool(8);
             ready.count_down();
             return pool;
         };

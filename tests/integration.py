@@ -116,6 +116,18 @@ TRAFFIC_FLUSH_INTERVAL=1
         finally:
             conn.close()
 
+    def raw_bytes(self, path, body=None, status=200, **headers):
+        conn = http.client.HTTPSConnection(LO, self.web, context=CTX, timeout=10)
+        try:
+            h = {'Origin':self.origin, 'Cookie':self.cookie, 'Content-Type':'application/octet-stream', **headers}
+            conn.request('POST' if body is not None else 'GET', path, body, h)
+            resp = conn.getresponse()
+            data = resp.read()
+            assert resp.status == status, (path.split('?')[0], resp.status, status, data[:120])
+            return data
+        finally:
+            conn.close()
+
     def api(self, route, *args, **kw):
         return json.loads(self.raw(PREFIX+'/api/'+route,*args,**kw))
 
@@ -179,6 +191,9 @@ def exercise(panel,tcp_port,udp_port):
     assert html==panel.raw(PREFIX+'/') and PREFIX+'/app.js' in html and '子峰代理' in html and '{{' not in html
     panel.raw(PREFIX+'/app.js');panel.raw(PREFIX+'/style.css')
     panel.api('me',status=401);panel.api('logs',status=401)
+    panel.api('speedtest/ping',status=401)
+    panel.raw_bytes(PREFIX+'/api/speedtest/download?mb=1',status=401)
+    panel.raw_bytes(PREFIX+'/api/speedtest/upload',b'abc',status=401)
     panel.api('login',AUTH,403,Origin='https://foreign.example.org')
     panel.api('login',{'password':AUTH['password']},401)
     panel.api('login',AUTH)
@@ -251,6 +266,15 @@ def exercise(panel,tcp_port,udp_port):
     panel.api('logs?from=5&to=1',status=400)
     panel.api('logs/clear',{},400);panel.api('logs/clear',{'confirm':True})
     assert any('清空' in e['event'] for e in panel.api('logs')['entries'])
+    assert panel.api('speedtest/ping')['ok'] is True
+    blob = panel.raw_bytes(PREFIX+'/api/speedtest/download?mb=1')
+    assert len(blob) == 1048576 and len(set(blob[:256])) > 32
+    panel.raw_bytes(PREFIX+'/api/speedtest/download?mb=0',status=400)
+    panel.raw_bytes(PREFIX+'/api/speedtest/download?mb=65',status=400)
+    up_resp = json.loads(panel.raw_bytes(PREFIX+'/api/speedtest/upload', b'x'*262144).decode())
+    assert up_resp == {'ok': True, 'bytes': 262144}
+    panel.raw_bytes(PREFIX+'/api/speedtest/upload', b'x'*1024, status=403, Origin='https://foreign.example.org')
+    panel.api('devices', {'name': 'a'*5000}, status=413)
     panel.api('logout',{});panel.api('me',status=401)
     for _ in range(10):
         panel.api('login',{'username':'operator','password':'bad password'},401)
