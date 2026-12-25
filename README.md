@@ -8,19 +8,24 @@
 
 ### 1. 克隆并编译
 
-如果使用预编译包，安装对应的运行库后进入解压目录，直接跳到第 2 步：
+```bash
+git clone https://github.com/zifengzwz/zifeng-proxy.git
+cd zifeng-proxy
+```
 
-- Debian 13：`sudo apt install libcpp-httplib0.18 libsqlite3-0 libssl3t64 libstdc++6 openssl`
-- Ubuntu 24.04：`sudo apt install libcpp-httplib0.14t64 libsqlite3-0 libssl3t64 libstdc++6 openssl`
+**Debian 13 x86_64** 可直接使用仓库内置的预编译程序 `bin/debian13-amd64/zifeng-proxy`，安装运行库后直接跳到第 2 步：
 
 ```bash
 sudo apt update
-sudo apt install -y git build-essential cmake pkg-config libasio-dev libssl-dev \
+sudo apt install -y libcpp-httplib0.18 libsqlite3-0 libssl3t64 libstdc++6 openssl
+```
+
+其他系统（如 Ubuntu 24.04）或自行编译：
+
+```bash
+sudo apt update
+sudo apt install -y build-essential cmake pkg-config libasio-dev libssl-dev \
   libsqlite3-dev libcpp-httplib-dev nlohmann-json3-dev openssl
-
-git clone https://github.com/zifengzwz/zifeng-proxy.git
-cd zifeng-proxy
-
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j2
 ```
